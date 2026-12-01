@@ -17,7 +17,7 @@ data:
   labels_subdir:  class_labels
   image_extension: .tiff
 
-  target_size: [224, 224]        # resize all tiles to this (W, H)
+  target_size: [224, 224]        # default size for non-Benthic backbones
   p_low:  0.01
   p_high: 0.99
 
@@ -48,20 +48,19 @@ training:
 # ── BenthicDINO-only preprocessing and S3Seg settings ─────────
 benthic_dino:
   input_channels:           1
+  input_size:               [256, 256] # Original S3Seg tile size; fused grid is 64x64
   preprocessing:            benthic
   enable_contrast_stretch:  false # Use pretrained normalization without percentile stretching
   load_tile_labels:         false # S3Seg uses pixel masks; per-tile CSVs are not needed
   mean:                     0.7706402539115733
   std:                      0.15731125981879593
   feature_variant:          fused
-  feature_batch_size:       16     # Increase if GPU memory permits
-  classifier_batch_size:    32768  # Larger VRAM batches reduce CPU/GPU transfer overhead
-  num_workers:              2     # CPU image/mask loading workers
-  pixels_per_tile:          256   # Reproducible train pixels sampled per tile
+  feature_batch_size:       8
+  num_workers:              8     # CPU image/mask loading workers
   few_shot:                 [1.00] # Use the entire pre-split 10% train_dir for parity with other backbones
 
 # ── Output Paths ─────────────────────────────────────────────
 output:
-  cache_dir:       /media/rahul/Apacer_1TB/data/FromHayat/2ndRound/SSS/s3seg4_256_unique/feature_cache # Used by non-Benthic backbones
-  checkpoint_dir:  /home/rahul/SSS_LeJEPA/eval/checkpoints   # trained probe weights (.pt)
+  cache_dir:       /media/rahul/Apacer_1TB/data/FromHayat/2ndRound/SSS/s3seg4_256_unique/feature_cache # Feature cache / temporary BenthicDINO fit scratch
+  checkpoint_dir:  /home/rahul/SSS_LeJEPA/eval/checkpoints   # trained probe weights (.pt or .joblib)
   results_dir:     /home/rahul/SSS_LeJEPA/eval/results       # metrics JSON/CSV + plots

@@ -6,9 +6,9 @@ a single YAML file. Data is assumed to be already split into train/val/test
 directories.
 
 Saves:
-  1. Trained model checkpoint (.pt) in output.checkpoint_dir
+  1. Trained model checkpoint (.pt, or BenthicDINO .joblib) in output.checkpoint_dir
   2. Numerical benchmark metrics (.json and .csv) in output.results_dir
-  3. Loss and mIoU training curves in output.results_dir
+  3. Loss and mIoU curves for PyTorch-trained probes in output.results_dir
   4. Multi-tile test predictions on unseen test tiles in output.results_dir
 
 Usage:
@@ -24,7 +24,7 @@ import json
 import csv
 import argparse
 import yaml
-from typing import Dict, Tuple, Any
+from typing import Dict, Tuple, Any, Optional
 import numpy as np
 import torch
 import matplotlib.pyplot as plt
@@ -55,7 +55,11 @@ def build_data_config(cfg: dict) -> SSSDataConfig:
         masks_subdir            = d.get("masks_subdir",        "masks"),
         labels_subdir           = d.get("labels_subdir",       "class_labels"),
         image_extension         = d.get("image_extension",     ".tiff"),
-        target_size             = tuple(d.get("target_size",   [224, 224])),
+        target_size             = tuple(
+            benthic_cfg.get("input_size", d.get("target_size", [224, 224]))
+            if is_benthic
+            else d.get("target_size", [224, 224])
+        ),
         enable_contrast_stretch = (
             benthic_cfg.get(
                 "enable_contrast_stretch",
@@ -204,9 +208,9 @@ def get_or_extract_features(
 def update_benchmark_summary(
     results_dir: str,
     model_name: str,
-    test_metrics: Dict[str, float],
-    val_metrics: Dict[str, float],
-    best_epoch: int,
+    test_metrics: Dict[str, Any],
+    val_metrics: Dict[str, Any],
+    best_epoch: Optional[int],
     in_channels: int,
 ) -> None:
     os.makedirs(results_dir, exist_ok=True)
@@ -218,6 +222,7 @@ def update_benchmark_summary(
         "feature_dim":          in_channels,
         "param_count_m":        SUPPORTED_BACKBONES[model_name].param_count_m,
         "best_epoch":           best_epoch,
+        "metric_unit":          test_metrics.get("metric_unit", "image_pixel"),
         "test_mIoU_pct":        round(test_metrics["mIoU"] * 100, 2),
         "test_mDice_pct":       round(test_metrics["mDice"] * 100, 2),
         "test_macro_f1_pct":    round(test_metrics["macro_f1"] * 100, 2),
@@ -243,7 +248,7 @@ def update_benchmark_summary(
         record[f"test_recall_{slug}_pct"] = round(
             test_metrics[f"recall_class_{class_idx}"] * 100, 2
         )
-        record[f"test_support_{slug}_pixels"] = test_metrics[
+        record[f"test_support_{slug}_locations"] = test_metrics[
             f"support_class_{class_idx}"
         ]
 
@@ -261,14 +266,14 @@ def update_benchmark_summary(
     print(f"Updated benchmark JSON summary: {summary_json}")
 
     fieldnames = [
-        "model", "feature_dim", "param_count_m", "best_epoch",
+        "model", "feature_dim", "param_count_m", "best_epoch", "metric_unit",
         "test_mIoU_pct", "test_mDice_pct", "test_macro_f1_pct", "test_pixel_acc_pct",
         "test_macro_precision_pct", "test_macro_recall_pct",
         "val_macro_f1_pct", "val_macro_precision_pct", "val_macro_recall_pct",
         *[f"test_iou_{slug}_pct" for slug in class_slugs.values()],
         *[f"test_precision_{slug}_pct" for slug in class_slugs.values()],
         *[f"test_recall_{slug}_pct" for slug in class_slugs.values()],
-        *[f"test_support_{slug}_pixels" for slug in class_slugs.values()],
+        *[f"test_support_{slug}_locations" for slug in class_slugs.values()],
         "val_mIoU_pct", "val_pixel_acc_pct",
     ]
     with open(summary_csv, "w", newline="") as f:
@@ -369,51 +374,52 @@ def run_dense_probe_experiment(yaml_path: str) -> Dict[str, Any]:
     spec      = SUPPORTED_BACKBONES[model_name]
 
     if model_name == "benthic_dino":
-        from sss_probe.benthic_s3seg import run_benthic_s3seg_benchmark
+        from sss_probe.benthic_s3seg import (
+            _benthic_utils,
+            _resolve_stage_index,
+            save_bilinear_probe_predictions,
+            train_fresh_benthic_probe,
+        )
 
         benthic_cfg = cfg.get("benthic_dino", {})
         training_cfg = cfg.get("training", {})
-        result = run_benthic_s3seg_benchmark(
+        feature_variant = benthic_cfg.get("feature_variant", "fused")
+        torch_device = torch.device(device)
+        print("Training a new BenthicDINO probe from the current tiles (no cache).")
+        probe = train_fresh_benthic_probe(
             model=extractor.model,
             train_dataset=train_ds,
             val_dataset=val_ds,
-            test_dataset=test_ds,
-            device=device,
-            results_dir=output_dir,
-            checkpoint_dir=checkpoint_dir,
-            config_file=yaml_path,
+            inference_fn=_benthic_utils().run_inference,
+            device=torch_device,
+            stage_index=_resolve_stage_index(feature_variant),
             batch_size=benthic_cfg.get(
                 "feature_batch_size", training_cfg.get("feature_batch_size", 8)
             ),
-            pixels_per_tile=benthic_cfg.get(
-                "pixels_per_tile", training_cfg.get("pixels_per_tile", 256)
-            ),
-            few_shot=benthic_cfg.get(
-                "few_shot",
-                training_cfg.get("few_shot", [1.00]),
-            ),
-            feature_variant=benthic_cfg.get("feature_variant", "fused"),
             epochs=training_cfg.get("epochs", 30),
-            classifier_batch_size=benthic_cfg.get(
-                "classifier_batch_size", 8192
-            ),
             learning_rate=training_cfg.get("learning_rate", 1e-3),
             weight_decay=training_cfg.get("weight_decay", 1e-4),
-            lr_scheduler=training_cfg.get("lr_scheduler", "cosine"),
-            early_stopping_patience=training_cfg.get(
-                "early_stopping_patience", 10
-            ),
-            num_workers=benthic_cfg.get("num_workers", 0),
+            pixels_per_tile=benthic_cfg.get("pixels_per_tile", 256),
+            classifier_batch_size=benthic_cfg.get("classifier_batch_size", 8192),
         )
-        update_benchmark_summary(
-            results_dir=output_dir,
-            model_name=model_name,
-            test_metrics=result["test_metrics"],
-            val_metrics=result["val_metrics"],
-            best_epoch=result["history"]["best_epoch"],
-            in_channels=spec.feature_dim,
+        os.makedirs(checkpoint_dir, exist_ok=True)
+        checkpoint_path = os.path.join(checkpoint_dir, "benthic_dino_linear_probe.pt")
+        torch.save(
+            {"model_name": model_name, "state_dict": probe.state_dict()},
+            checkpoint_path,
         )
-        return result
+        plot_path = os.path.join(output_dir, "benthic_dino_test_predictions.png")
+        save_bilinear_probe_predictions(
+            model=extractor.model,
+            dataset=test_ds,
+            probe=probe,
+            inference_fn=_benthic_utils().run_inference,
+            device=torch_device,
+            stage_index=_resolve_stage_index(feature_variant),
+            output_path=plot_path,
+        )
+        print(f"Saved a newly trained probe to {checkpoint_path}")
+        return {"test_predictions": plot_path, "checkpoint": checkpoint_path}
 
     # ── 4. Extract or load cached features ───────────────────────────────────
     train_feats, train_masks = get_or_extract_features(

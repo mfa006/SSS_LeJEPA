@@ -30,7 +30,7 @@ OVERALL_METRICS = (
     ("test_mIoU_pct", "mIoU"),
     ("test_mDice_pct", "mDice"),
     ("test_macro_f1_pct", "Macro F1"),
-    ("test_pixel_acc_pct", "Pixel accuracy"),
+    ("test_pixel_acc_pct", "Accuracy"),
     ("test_macro_precision_pct", "Macro precision"),
     ("test_macro_recall_pct", "Macro recall"),
 )
@@ -239,7 +239,7 @@ def main() -> None:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("figures/benchmark_comparison"),
+        default=Path("eval/results/benchmark_comparison"),
         help="Directory for exported figures",
     )
     args = parser.parse_args()

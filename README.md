@@ -142,20 +142,30 @@ python scripts/run_dense_linear_probe.py --config <path/to/your_config.yaml>
 | `output` | `results_dir` | `eval/results` | Metrics JSON/CSV + plots |
 
 > [!TIP]
-> Features are cached automatically on first run. Re-running the same backbone
-> skips extraction and goes straight to probe training.
+> Non-Benthic features are cached automatically on first run. BenthicDINO
+> extracts every fused-grid training feature into temporary disk-backed scratch
+> storage for the original scikit-learn fit, then removes that temporary data.
+> Set `benthic_dino.scratch_dir` (or `output.cache_dir`) to a filesystem with
+> enough free space before running the BenthicDINO probe.
 
 **Outputs written to `eval/`:**
 
 ```
 eval/cache/<model_name>_{train,val,test}_feats.pt   ← feature cache (auto, one-time)
-eval/checkpoints/<model_name>_linear_probe.pt       ← best probe weights
+eval/checkpoints/<model_name>_linear_probe.pt       ← PyTorch probe weights
+eval/checkpoints/benthic_dino_linear_probe.joblib    ← BenthicDINO sklearn pipeline
 eval/results/<model_name>_metrics.json              ← full per-class metrics
-eval/results/<model_name>_training_curves.png       ← loss & mIoU curves
+eval/results/<model_name>_training_curves.png       ← PyTorch loss & mIoU curves
 eval/results/<model_name>_test_predictions.png      ← qualitative tile comparison
 eval/results/benchmark_summary.json                 ← cumulative benchmark table
 eval/results/benchmark_summary.csv                  ← same, as CSV
 ```
+
+For BenthicDINO, `pixel_accuracy` and mIoU are computed over fused feature-grid
+cells, not source-image pixels: the mask is sampled at grid-cell centers and the
+classifier predicts each grid cell. The PNG visualization bilinearly resizes
+the classifier's decision scores before `argmax`, matching the other backbones'
+display behavior; this does not change grid-level metrics.
 
 ---
 

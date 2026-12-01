@@ -40,7 +40,7 @@ def preprocess_sonar_image(
         p_high: Upper percentile cutoff (e.g. 0.99).
 
     Returns:
-        (display_pil_img, normalized_torch_tensor) where tensor is [3, H, W]
+        (display_pil_img, normalized_torch_tensor) where tensor is [C, H, W]
     """
     if not os.path.exists(image_path):
         raise FileNotFoundError(f"Sonar image not found: {image_path}")
@@ -161,7 +161,7 @@ class SSSDataset(Dataset):
 
         return {
             "image": image_tensor,
-            "mask": mask_tensor,         # [224, 224] (long)
+            "mask": mask_tensor,         # [H, W] class indices
             "labels": label_tensor,      # [4] (binary float)
             "filename": os.path.basename(img_path),
         }

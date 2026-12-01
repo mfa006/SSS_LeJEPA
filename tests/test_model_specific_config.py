@@ -15,6 +15,7 @@ def test_benthic_settings_are_separate_from_generic_data_settings():
         "model": {"name": "benthic_dino"},
         "benthic_dino": {
             "input_channels": 1,
+            "input_size": [256, 256],
             "preprocessing": "benthic",
             "enable_contrast_stretch": False,
             "mean": 0.77,
@@ -27,6 +28,7 @@ def test_benthic_settings_are_separate_from_generic_data_settings():
     data_config = build_data_config(config)
 
     assert data_config.input_channels == 1
+    assert data_config.target_size == (256, 256)
     assert data_config.preprocessing == "benthic"
     assert data_config.enable_contrast_stretch is False
     assert data_config.benthic_mean == 0.77
