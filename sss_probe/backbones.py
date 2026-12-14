@@ -48,6 +48,28 @@ def load_lejepa_model(hf_model_string: str = "OK-AI/lejepa-vits16-pretrain-in1k"
     return AutoModel.from_pretrained(repo_dir, trust_remote_code=True)
 
 
+def load_trainable_backbone(
+    spec: ModelSpec,
+    pretrained: bool = True,
+    revision: Optional[str] = None,
+) -> nn.Module:
+    """Create a trainable ViT, ResNet, or ConvNeXt backbone."""
+    if spec.family == "vit":
+        return load_lejepa_model(spec.model_id, revision=revision)
+    if spec.family in ("resnet", "convnext"):
+        import timm
+
+        return timm.create_model(
+            spec.model_id,
+            pretrained=pretrained,
+            num_classes=0,
+        )
+    raise ValueError(
+        f"Trainable pretraining is not supported for backbone family "
+        f"'{spec.family}'."
+    )
+
+
 class BackboneExtractor(nn.Module):
     """
     Frozen vision backbone extractor providing both spatial feature maps
@@ -78,11 +100,8 @@ class BackboneExtractor(nn.Module):
         self.feature_dim = self.spec.feature_dim
 
         # Instantiate backbone
-        if self.family == "vit":
-            self.model = load_lejepa_model(self.spec.model_id)
-        elif self.family in ["resnet", "convnext"]:
-            import timm
-            self.model = timm.create_model(self.spec.model_id, pretrained=pretrained, num_classes=0)
+        if self.family in ["vit", "resnet", "convnext"]:
+            self.model = load_trainable_backbone(self.spec, pretrained=pretrained)
         elif self.family == "benthic_dino":
             benthic_root = "/home/rahul/BenthicDINO"
             if benthic_root not in sys.path:

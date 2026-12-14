@@ -14,9 +14,11 @@ from .config import (
 )
 from .dataset import (
     preprocess_sonar_image,
+    preprocess_sonar_array,
     load_sonar_mask,
     load_sonar_labels,
     SSSDataset,
+    SSSPretrainDataset,
     partition_sss_dataset,
     load_presplit_dataset,
     get_sss_dataloaders,
@@ -40,9 +42,11 @@ __all__ = [
     "SUPPORTED_BACKBONES",
     "LinearProbeConfig",
     "preprocess_sonar_image",
+    "preprocess_sonar_array",
     "load_sonar_mask",
     "load_sonar_labels",
     "SSSDataset",
+    "SSSPretrainDataset",
     "partition_sss_dataset",
     "load_presplit_dataset",
     "get_sss_dataloaders",

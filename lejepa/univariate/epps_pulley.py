@@ -2,13 +2,18 @@ import torch
 from .base import UnivariateTest
 from torch import distributed as dist
 from torch.distributed.nn import all_reduce as functional_all_reduce
-from torch.distributed.nn import ReduceOp
+from torch.distributed import ReduceOp
 
 
 def all_reduce(x, op="AVG"):
     if dist.is_available() and dist.is_initialized():
-        op = ReduceOp.__dict__[op.upper()]
-        return functional_all_reduce(x, op)
+        reduce_op = getattr(ReduceOp, op.upper(), None)
+        if reduce_op is None and op.upper() == "AVG":
+            reduced = functional_all_reduce(x, ReduceOp.SUM)
+            return reduced / dist.get_world_size()
+        if reduce_op is None:
+            raise ValueError(f"Unsupported distributed reduction: {op}")
+        return functional_all_reduce(x, reduce_op)
     else:
         return x
 

@@ -148,18 +148,6 @@ python scripts/run_dense_linear_probe.py --config <path/to/your_config.yaml>
 > Set `benthic_dino.scratch_dir` (or `output.cache_dir`) to a filesystem with
 > enough free space before running the BenthicDINO probe.
 
-**Outputs written to `eval/`:**
-
-```
-eval/cache/<model_name>_{train,val,test}_feats.pt   ← feature cache (auto, one-time)
-eval/checkpoints/<model_name>_linear_probe.pt       ← PyTorch probe weights
-eval/checkpoints/benthic_dino_linear_probe.joblib    ← BenthicDINO sklearn pipeline
-eval/results/<model_name>_metrics.json              ← full per-class metrics
-eval/results/<model_name>_training_curves.png       ← PyTorch loss & mIoU curves
-eval/results/<model_name>_test_predictions.png      ← qualitative tile comparison
-eval/results/benchmark_summary.json                 ← cumulative benchmark table
-eval/results/benchmark_summary.csv                  ← same, as CSV
-```
 
 For BenthicDINO, `pixel_accuracy` and mIoU are computed over fused feature-grid
 cells, not source-image pixels: the mask is sampled at grid-cell centers and the
@@ -182,6 +170,80 @@ Data must be pre-split into three directories. Each must follow the same structu
 ```
 
 Set `data.train_dir`, `data.val_dir`, and `data.test_dir` in `configs/linear_probe.yaml` accordingly.
+
+---
+
+## SSS LeJEPA Pretraining
+
+The unlabeled pretraining pipeline scans one unified dataset directory and
+creates a deterministic train/validation split at startup. It expects matching
+NPZ and PNG filename stems, uses the NPZ array for training, and creates two
+independent crops per image. Set `data.root`, `data.npz_key`, and the configured
+split fractions/seed to match your data. For the configured SSS dataset, the
+NPZ key is `data` and its values are `float32` in `[0, 1]`; conversion to 8-bit
+uses the same floor scaling as the paired PNG previews. The PNG files are also
+logged as validation previews to W&B. The root must be a filesystem path
+available to the training process, not an `sftp://` URL.
+
+Pretraining supports LeJEPA ViT, ResNet-34, and ConvNeXt-Tiny backbones with
+the same two-view invariance and SIGReg objective. ViT models load their
+LeJEPA-pretrained Hugging Face weights; `model.pretrained` controls whether
+timm-backed ResNet/ConvNeXt models start from their pretrained weights (default
+`true`).
+
+Edit `data.root` and the split settings in
+[`configs/pretrain_lejepa.yaml`](configs/pretrain_lejepa.yaml), then launch the
+two configured MIG devices with DDP:
+
+```bash
+conda run -n lejepa bash scripts/run_pretrain_lejepa_ddp.sh
+```
+
+For one GPU, use the single-GPU option (defaults to the first configured MIG
+UUID), or choose a specific GPU/MIG UUID:
+
+```bash
+conda run -n lejepa bash scripts/run_pretrain_lejepa_ddp.sh --single-gpu
+conda run -n lejepa bash scripts/run_pretrain_lejepa_ddp.sh --gpu MIG-...
+```
+
+The launcher sets `training.world_size` in the loaded run configuration to
+match the selected mode; the saved run config records the effective value.
+The YAML itself is not modified.
+
+The launcher starts one process per MIG UUID. This is required because the
+installed CUDA runtime enumerates only one MIG instance per process; each
+process uses its isolated device as `cuda:0` while both join the same DDP
+process group. Set `MASTER_PORT` if the default port is already in use.
+
+W&B is enabled by default. The DDP launcher loads the repository-root `.env`
+and exports `WANDB_API_KEY`; it also maps a legacy lowercase `wandb_api_key`
+entry to the uppercase name expected by W&B. Alternatively, provide
+`WANDB_API_KEY` through the environment. Do not put credentials in the YAML.
+Set `wandb.mode` to `offline` to queue a run locally. The trainer logs
+training and unlabeled-validation losses. Checkpoints are grouped by model
+under `checkpoint.output_dir/<model_name>/`; `checkpoint.customized_name`
+sets the name included with the model, readable hyperparameters, and a
+configuration fingerprint. Each run folder contains matching
+`*_best.pt` and `*_latest.pt` files, periodic resumable checkpoints,
+`*_encoder.pt` for downstream initialization, and `pretrain.yaml`. Set
+`checkpoint.resume` to a saved `*_latest.pt` to continue a run with the
+original training configuration. For manual launches, `training.world_size`
+must match the number of processes; `data.batch_size` is per GPU, and
+checkpoint names include both the per-GPU and effective global batch sizes.
+
+Early stopping monitors `validation/total_loss`. Configure it under
+`training.early_stopping` with `enabled`, `patience`, `min_delta`, and
+`min_epochs`. Training stops only after `min_epochs` and after `patience`
+consecutive completed epochs without an improvement greater than `min_delta`.
+The stop decision is synchronized across distributed workers; the best and
+latest checkpoints are still saved.
+
+Pretraining is configured with `device: cuda` and will fail rather than fall
+back to CPU if CUDA is unavailable or the installed PyTorch build does not
+support the GPU architecture. Install a compatible CUDA-enabled PyTorch build
+before running on the target GPU.
+
 
 ---
 

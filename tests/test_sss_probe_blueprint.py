@@ -18,6 +18,9 @@ from sss_probe.metrics import (
     compute_representation_health,
 )
 from sss_probe.trainer import DenseProbeTrainer
+from scripts.train_lejepa import compute_lejepa_losses, extract_global_embedding
+from lejepa.multivariate import SlicingUnivariateTest
+from lejepa.univariate import EppsPulley
 
 
 def test_config_initialization():
@@ -39,6 +42,49 @@ def test_config_initialization():
     benthic = sss_probe.SUPPORTED_BACKBONES["benthic_dino"]
     assert benthic.family == "benthic_dino"
     assert benthic.feature_dim == 768
+
+
+def test_lejepa_loss_has_zero_invariance_for_identical_views_and_sigreg_gradients():
+    projections = torch.randn(1, 8, 4, requires_grad=True)
+    identical_views = projections.expand(2, -1, -1)
+
+    def sigreg(samples):
+        return samples.square().mean()
+
+    total, invariance, regularization = compute_lejepa_losses(
+        identical_views,
+        sigreg,
+        lambda_sigreg=0.2,
+    )
+
+    assert torch.allclose(invariance, torch.zeros_like(invariance))
+    assert regularization > 0
+    assert torch.allclose(total, 0.2 * regularization)
+    total.backward()
+    assert projections.grad is not None
+    assert torch.isfinite(projections.grad).all()
+
+
+def test_extract_global_embedding_supports_lejepa_dict_and_token_outputs():
+    latent = torch.randn(3, 5)
+    assert torch.equal(extract_global_embedding({"latent": latent}), latent)
+
+    tokens = torch.randn(3, 7, 5)
+    assert torch.equal(
+        extract_global_embedding({"last_hidden_state": tokens}), tokens[:, 0]
+    )
+
+
+def test_lejepa_sigreg_objective_has_finite_gradients():
+    projections = torch.randn(2, 8, 4, requires_grad=True)
+    sigreg = SlicingUnivariateTest(EppsPulley(), num_slices=8)
+    total, _, _ = compute_lejepa_losses(projections, sigreg, lambda_sigreg=0.02)
+
+    total.backward()
+
+    assert torch.isfinite(total)
+    assert projections.grad is not None
+    assert torch.isfinite(projections.grad).all()
 
 
 def test_benthic_preprocessing_shape(tmp_path):

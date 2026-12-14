@@ -1,13 +1,17 @@
 import torch
 from torch import distributed as dist
-from torch.distributed._functional_collectives import (
-    all_reduce as functional_all_reduce,
-)
+from torch.distributed.nn.functional import all_reduce as functional_all_reduce
 
 
 def all_reduce(x, op="AVG"):
     if dist.is_available() and dist.is_initialized():
-        return functional_all_reduce(x, op.lower(), dist.group.WORLD)
+        reduce_op = getattr(dist.ReduceOp, op.upper(), None)
+        if reduce_op is None and op.upper() == "AVG":
+            reduced = functional_all_reduce(x, dist.ReduceOp.SUM, dist.group.WORLD)
+            return reduced / dist.get_world_size()
+        if reduce_op is None:
+            raise ValueError(f"Unsupported distributed reduction: {op}")
+        return functional_all_reduce(x, reduce_op, dist.group.WORLD)
     else:
         return x
 

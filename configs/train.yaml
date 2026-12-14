@@ -1,0 +1,50 @@
+model:
+  name: lejepa_vits16
+  # Pin this to a Hugging Face commit for exact initialization reproducibility.
+  revision: null
+
+data:
+  # Each directory contains images/; masks and labels are not used by SSL training.
+  train_dir: ./data/unlabeled/train
+  validation_dir: ./data/unlabeled/validation
+  images_subdir: images
+  image_extension: .tiff
+  target_size: [224, 224]
+  input_channels: 3
+  preprocessing: imagenet
+  enable_contrast_stretch: true
+  p_low: 0.01
+  p_high: 0.99
+  batch_size: 32
+  num_workers: 4
+
+projector:
+  output_dim: 128
+  hidden_dim: 2048
+  hidden_layers: 2
+
+training:
+  device: auto
+  seed: 42
+  epochs: 100
+  learning_rate: 0.00001
+  weight_decay: 0.05
+  lambda_sigreg: 0.02
+  num_slices: 256
+  # Augmentation is disabled for this first pass. The two views are identical,
+  # so invariance contributes no signal; keep lambda_sigreg greater than zero.
+  warmup_epochs: 5
+  min_lr_ratio: 0.001
+  use_bfloat16: true
+  log_every_steps: 10
+
+checkpoint:
+  output_dir: ./eval/checkpoints/backbone_adaptation
+  save_every_epochs: 10
+  resume: null
+
+wandb:
+  enabled: true
+  project: SSS_LeJEPA_Adaptation
+  entity: null
+  mode: online

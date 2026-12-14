@@ -1,0 +1,62 @@
+model:
+  name: lejepa_vits16 #lejepa_vits16 #convnext_tiny
+  # Used by timm-backed ResNet/ConvNeXt models; ViTs load LeJEPA pretrained weights.
+  pretrained: true
+  revision: null
+
+data:
+  # This is the filesystem path on the machine running training, not an sftp:// URL.
+  root: /scratch2/sss_ssl_dataset_taqi/processed
+  image_extension: .npz
+  pair_extension: .png
+  # SSS NPZ `data` arrays are float32 [0, 1] and match the paired PNG previews.
+  npz_key: data
+  target_size: [224, 224]
+  input_channels: 3
+  preprocessing: imagenet
+  enable_contrast_stretch: true
+  p_low: 0.01
+  p_high: 0.99
+  crop_scale: [0.6, 1.0]
+  train_fraction: 0.9
+  validation_fraction: 0.1
+  split_seed: 42
+  batch_size: 512
+  num_workers: 16
+
+projector:
+  output_dim: 128
+  hidden_dim: 2048
+  hidden_layers: 2
+
+training:
+  device: cuda
+  # Must match the number of GPU processes launched with torchrun.
+  world_size: 2
+  seed: 42
+  epochs: 300
+  learning_rate: 3.5e-5 #0.0001 #7e-5
+  weight_decay: 0.05
+  lambda_sigreg: 0.02
+  num_slices: 128
+  warmup_epochs: 5
+  min_lr_ratio: 0.001
+  use_bfloat16: false
+  log_every_steps: 10
+  early_stopping:
+    enabled: true
+    patience: 25
+    min_delta: 0.0001
+    min_epochs: 25
+
+checkpoint:
+  output_dir: ./eval/checkpoints/sss_pretraining
+  customized_name: sss
+  save_every_epochs: 10
+  resume: null
+
+wandb:
+  enabled: true
+  project: Eagle_Assist
+  entity: null
+  mode: online

@@ -6,7 +6,8 @@ Enforces ZERO data augmentation to evaluate intrinsic representation quality.
 
 import os
 import glob
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 import pandas as pd
 from PIL import Image
 import numpy as np
@@ -44,9 +45,86 @@ def preprocess_sonar_image(
     """
     if not os.path.exists(image_path):
         raise FileNotFoundError(f"Sonar image not found: {image_path}")
+    with Image.open(image_path) as raw_img:
+        return _preprocess_sonar_pil_image(
+            raw_img,
+            target_size,
+            enable_contrast_stretch,
+            p_low,
+            p_high,
+            input_channels,
+            preprocessing,
+            benthic_mean,
+            benthic_std,
+        )
 
-    # 1. Load TIFF and convert RGBA -> 1-channel grayscale intensity
-    raw_img = Image.open(image_path)
+
+def preprocess_sonar_array(
+    image_array: np.ndarray,
+    target_size: Tuple[int, int] = (224, 224),
+    enable_contrast_stretch: bool = True,
+    p_low: float = 0.01,
+    p_high: float = 0.99,
+    input_channels: int = 3,
+    preprocessing: str = "imagenet",
+    benthic_mean: float = 0.7706402539115733,
+    benthic_std: float = 0.15731125981879593,
+) -> Tuple[Image.Image, torch.Tensor]:
+    """Preprocess uint8 images or normalized float32 sonar intensity arrays."""
+    array = np.asarray(image_array)
+    if array.size == 0:
+        raise ValueError("NPZ image array must not be empty")
+    if array.dtype == np.float32:
+        if not np.isfinite(array).all():
+            raise ValueError("Float32 NPZ image arrays must contain only finite values")
+        if array.min() < 0.0 or array.max() > 1.0:
+            raise ValueError(
+                "Float32 NPZ image arrays must be normalized to the [0, 1] range"
+            )
+        array = np.floor(array * 255.0).astype(np.uint8)
+    elif array.dtype != np.uint8:
+        raise ValueError(
+            f"NPZ image arrays must be uint8 or normalized float32, "
+            f"got dtype={array.dtype}"
+        )
+    if array.ndim == 3 and array.shape[-1] not in (1, 3, 4):
+        if array.shape[0] in (1, 3, 4):
+            array = np.moveaxis(array, 0, -1)
+        else:
+            raise ValueError(
+                f"Expected an HxW, HxWxC, or CxHxW image array; got {array.shape}"
+            )
+    if array.ndim == 3 and array.shape[-1] == 1:
+        array = array[..., 0]
+    if array.ndim not in (2, 3) or (array.ndim == 3 and array.shape[-1] not in (3, 4)):
+        raise ValueError(
+            f"Expected an HxW grayscale or HxWx3/4 image array; got {array.shape}"
+        )
+    raw_image = Image.fromarray(np.ascontiguousarray(array))
+    return _preprocess_sonar_pil_image(
+        raw_image,
+        target_size,
+        enable_contrast_stretch,
+        p_low,
+        p_high,
+        input_channels,
+        preprocessing,
+        benthic_mean,
+        benthic_std,
+    )
+
+
+def _preprocess_sonar_pil_image(
+    raw_img: Image.Image,
+    target_size: Tuple[int, int],
+    enable_contrast_stretch: bool,
+    p_low: float,
+    p_high: float,
+    input_channels: int,
+    preprocessing: str,
+    benthic_mean: float,
+    benthic_std: float,
+) -> Tuple[Image.Image, torch.Tensor]:
     gray_img = raw_img.convert("L").resize(target_size, Image.Resampling.BILINEAR)
 
     # 2. Pure PyTorch tensor conversion directly from buffer
@@ -165,6 +243,111 @@ class SSSDataset(Dataset):
             "labels": label_tensor,      # [4] (binary float)
             "filename": os.path.basename(img_path),
         }
+
+
+class SSSPretrainDataset(Dataset):
+    """Loads unlabeled SSS images and returns two independently cropped views."""
+
+    def __init__(
+        self,
+        data_config: Mapping[str, Any],
+        split_dir: str,
+        training: bool = True,
+        image_paths: Optional[Sequence[Union[str, Path]]] = None,
+    ):
+        self.data_config = data_config
+        self.training = training
+        extension = str(data_config.get("image_extension", ".tiff"))
+        if not extension.startswith("."):
+            extension = f".{extension}"
+        if image_paths is None:
+            image_dir = Path(split_dir) / str(
+                data_config.get("images_subdir", "images")
+            )
+            if not image_dir.is_dir():
+                raise FileNotFoundError(f"Image directory not found: {image_dir}")
+            self.image_paths = sorted(
+                path for path in image_dir.iterdir()
+                if path.is_file() and path.suffix.lower() == extension.lower()
+            )
+        else:
+            self.image_paths = sorted(Path(path) for path in image_paths)
+        if not self.image_paths:
+            raise FileNotFoundError(
+                f"No '{extension}' images found for split {split_dir}"
+            )
+
+        self.crop_scale = tuple(data_config.get("crop_scale", (0.6, 1.0)))
+        if (
+            len(self.crop_scale) != 2
+            or not 0 < self.crop_scale[0] <= self.crop_scale[1] <= 1
+        ):
+            raise ValueError("data.crop_scale must be [min, max] within (0, 1]")
+        self.target_size = tuple(data_config.get("target_size", (224, 224)))
+        if len(self.target_size) != 2 or min(self.target_size) <= 0:
+            raise ValueError("data.target_size must contain two positive dimensions")
+
+    def __len__(self) -> int:
+        return len(self.image_paths)
+
+    def _load_image(self, image_path) -> torch.Tensor:
+        options = {
+            "target_size": self.target_size,
+            "enable_contrast_stretch": self.data_config.get(
+                "enable_contrast_stretch", True
+            ),
+            "p_low": self.data_config.get("p_low", 0.01),
+            "p_high": self.data_config.get("p_high", 0.99),
+            "input_channels": self.data_config.get("input_channels", 3),
+            "preprocessing": self.data_config.get("preprocessing", "imagenet"),
+        }
+        if image_path.suffix.lower() == ".npz":
+            npz_key = self.data_config.get("npz_key", "image")
+            with np.load(image_path, allow_pickle=False) as archive:
+                if npz_key not in archive.files:
+                    raise KeyError(
+                        f"NPZ key '{npz_key}' not found in {image_path}; "
+                        f"available keys: {archive.files}"
+                    )
+                _, image = preprocess_sonar_array(archive[npz_key], **options)
+            return image
+        _, image = preprocess_sonar_image(str(image_path), **options)
+        return image
+
+    def _crop_view(self, image: torch.Tensor, view_index: int):
+        height, width = image.shape[-2:]
+        if self.training:
+            random_value = torch.rand(()).item()
+        else:
+            random_value = 0.25 if view_index == 0 else 0.75
+        area_scale = self.crop_scale[0] + random_value * (
+            self.crop_scale[1] - self.crop_scale[0]
+        )
+        crop_side = max(1, int(round(min(height, width) * area_scale**0.5)))
+        max_top = height - crop_side
+        max_left = width - crop_side
+        if self.training:
+            top = int(torch.randint(max_top + 1, ()).item())
+            left = int(torch.randint(max_left + 1, ()).item())
+        elif view_index == 0:
+            top, left = 0, 0
+        else:
+            top, left = max_top, max_left
+        crop = image[:, top:top + crop_side, left:left + crop_side]
+        return F.interpolate(
+            crop.unsqueeze(0),
+            size=self.target_size,
+            mode="bilinear",
+            align_corners=False,
+        ).squeeze(0)
+
+    def __getitem__(self, index: int) -> Dict[str, Any]:
+        image_path = self.image_paths[index]
+        image = self._load_image(image_path)
+        views = torch.stack(
+            [self._crop_view(image, view_index) for view_index in range(2)]
+        )
+        return {"views": views, "sample_id": image_path.stem}
 
 
 def partition_sss_dataset(

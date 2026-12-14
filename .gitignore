@@ -7,6 +7,10 @@ __pycache__/
 *.so
 .pytest_cache/
 .venv/
+.env
+.out
+train.sh
+wandb/
 # Distribution / packaging
 .Python
 build/
