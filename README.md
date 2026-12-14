@@ -106,6 +106,23 @@ python scripts/run_feature_separation.py \
     --output  eval/results/feature_separation_comparison.png
 ```
 
+Compare an SSS-pretrained checkpoint with its raw pretrained backbone:
+
+```bash
+python scripts/run_feature_separation.py \
+    --image   test/images/<your_tile>.tiff \
+    --mask    test/masks/<your_tile>.tiff \
+    --models  convnext_tiny \
+    --sss-checkpoint /path/to/checkpoints/<checkpoint>_best.pt \
+    --device  cuda \
+    --output  eval/results/convnext_sss_feature_separation.png
+```
+
+`--sss-checkpoint` also accepts `*_latest.pt` and `*_encoder.pt`. The script
+loads the encoder weights strictly, displays an additional SSS-pretrained
+feature map, and uses the checkpoint's saved preprocessing settings for both
+the SSS and raw-backbone comparison.
+
 ---
 
 ## Dense Linear Probe Training & Evaluation

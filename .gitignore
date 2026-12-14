@@ -14,7 +14,10 @@ wandb/
 # Distribution / packaging
 .Python
 build/
-tests/
+/tests/
+!/tests/
+/tests/*
+!/tests/test_feature_separation.py
 archive/
 eval/
 develop-eggs/
